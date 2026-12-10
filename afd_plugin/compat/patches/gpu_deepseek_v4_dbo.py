@@ -382,6 +382,11 @@ class AFDDeepseekV4FlashInferSM120Attention(
     """FlashInfer SM120 V4 attention with the AFD padding-stage guard."""
 
 
+_AFD_AMPERE_ATTENTION_CLASSES: dict[
+    type[DeepseekV4Attention], type[DeepseekV4Attention]
+] = {}
+
+
 def afd_v4_attention_cls(
     native_cls: type[DeepseekV4Attention],
 ) -> type[DeepseekV4Attention]:
@@ -392,6 +397,30 @@ def afd_v4_attention_cls(
         return AFDDeepseekV4FlashInferMLAAttention
     if native_cls is DeepseekV4FlashInferSM120Attention:
         return AFDDeepseekV4FlashInferSM120Attention
+    # Lazy SM8x wrapper: importing ampere_sparse eagerly evaluates ROCm/CUDA
+    # device queries on CPU-only environments, so wrap dynamically from native_cls.
+    if (
+        native_cls.__name__ == "DeepseekV4AmpereMLAAttention"
+        and native_cls.__module__ == "vllm.models.deepseek_v4.ampere.ampere_sparse"
+    ):
+        wrapped = _AFD_AMPERE_ATTENTION_CLASSES.get(native_cls)
+        if wrapped is None:
+            wrapped = cast(
+                type[DeepseekV4Attention],
+                type(
+                    "AFDDeepseekV4AmpereMLAAttention",
+                    (_PaddingStageGuard, native_cls),
+                    {
+                        "__module__": __name__,
+                        "__doc__": (
+                            "Ampere Triton sparse-MLA V4 attention with the "
+                            "AFD padding-stage guard."
+                        ),
+                    },
+                ),
+            )
+            _AFD_AMPERE_ATTENTION_CLASSES[native_cls] = wrapped
+        return wrapped
     raise ValueError(
         f"AFD DeepSeek-V4 has no padding-stage guard for {native_cls.__name__}"
     )

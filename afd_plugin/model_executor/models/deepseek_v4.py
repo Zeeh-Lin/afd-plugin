@@ -315,6 +315,9 @@ class AFDDeepseekV4Model(AFDModelHooks, native.DeepseekV4Model):
         # Native derives SP from the EP/TP/DP layout; AFD splits roles across
         # dedicated workers and requires full-token boundary payloads.
         self.use_sequence_parallel = False
+        # vllm-backport 0.14.4 DeepseekV4Model.forward reads use_mega_gate;
+        # MegaMoE is rejected above, so pin it False here.
+        self.use_mega_gate = False
         # ### PATCH END
         self.vocab_size = config.vocab_size
         self.hc_eps = config.hc_eps

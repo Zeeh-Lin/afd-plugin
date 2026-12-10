@@ -92,6 +92,10 @@ class GPUFFNModelRunner:
 
         self.model: Any | None = None
         self.model_memory_usage = 0
+        # vllm-backport 0.14.4 Worker.load_model / shutdown / KV hooks read these attributes.
+        self.intermediate_tensors: IntermediateTensors | None = None
+        self.eplb_state: Any | None = None
+        self.extensible_kv_cache: Any | None = None
         self.num_layers = int(self.model_config.hf_text_config.num_hidden_layers)
         self.use_cuda_graph = bool(
             self.afd_cudagraph_policy.enable_ffn_graph_cache,
@@ -126,8 +130,12 @@ class GPUFFNModelRunner:
                     model_config=self.model_config,
                 )
         self.model_memory_usage = profiler.consumed_memory
+        logger.info(
+            "Model loading took %.2f GiB memory",
+            self.model_memory_usage / (1024**3),
+        )
 
-    def profile_run(self) -> None:
+    def profile_run(self, randomize_inputs: bool = False) -> None:
         pass
 
     # Patch reason: vLLM 0.34.0 Worker.determine_available_memory calls
@@ -154,7 +162,22 @@ class GPUFFNModelRunner:
         """
         return None
 
+    def reset_encoder_cache(self) -> None:
+        return None
+
+    def get_draft_model(self) -> None:
+        return None
+
+    def get_encoder_timing_stats(self) -> dict[str, Any]:
+        return {}
+
+    def update_max_model_len(self, max_model_len: int) -> None:
+        return None
+
     def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
+        return {}
+
+    def get_kv_cache_layer_configs(self) -> dict[str, Any]:
         return {}
 
     def initialize_kv_cache(self, kv_cache_config: KVCacheConfig) -> None:

@@ -15,6 +15,8 @@ from afd_plugin.compat import vllm as compat
     [
         ("0.34.0", True),
         ("0.34.0.dev42+g62d4bc3c", True),
+        ("0.14.4", True),
+        ("0.14.4+cu130", True),
         ("0.32.0", False),
         ("0.32.0.dev42+g5df63a7", False),
         ("0.34.1", False),

@@ -10,7 +10,11 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Final
 
 TARGET_VLLM_VERSION: Final[str] = "0.34.0"
-SUPPORTED_VLLM_VERSIONS: Final[tuple[str, ...]] = (TARGET_VLLM_VERSION,)
+BACKPORT_VLLM_VERSION: Final[str] = "0.14.4"
+SUPPORTED_VLLM_VERSIONS: Final[tuple[str, ...]] = (
+    TARGET_VLLM_VERSION,
+    BACKPORT_VLLM_VERSION,
+)
 
 
 def _parse_release(value: str) -> tuple[int, int, int]:
@@ -18,6 +22,11 @@ def _parse_release(value: str) -> tuple[int, int, int]:
     if match is None:
         raise ValueError(f"cannot parse vLLM version {value!r}")
     return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+_SUPPORTED_RELEASE_TUPLES: Final[frozenset[tuple[int, int, int]]] = frozenset(
+    _parse_release(v) for v in SUPPORTED_VLLM_VERSIONS
+)
 
 
 def get_installed_vllm_version() -> str | None:
@@ -33,7 +42,7 @@ def is_vllm_version_supported(installed_version: str | None = None) -> bool:
     if installed_version is None:
         return False
 
-    return _parse_release(installed_version) == _parse_release(TARGET_VLLM_VERSION)
+    return _parse_release(installed_version) in _SUPPORTED_RELEASE_TUPLES
 
 
 def assert_vllm_version_supported(*, strict: bool = True) -> None:
@@ -54,8 +63,8 @@ def assert_vllm_version_supported(*, strict: bool = True) -> None:
 def is_target_vllm_compatible(*, allow_missing: bool = True) -> bool:
     """Return whether compatibility patches may install.
 
-    Both backends accept development builds of the shared pin. Shared patches
-    allow a missing version for CPU-only imports by default.
+    Accepts development builds of upstream 0.34.0 and vllm-backport 0.14.4.
+    Shared patches allow a missing version for CPU-only imports by default.
     """
     try:
         import vllm
@@ -67,10 +76,11 @@ def is_target_vllm_compatible(*, allow_missing: bool = True) -> bool:
         installed = _parse_release(str(version_value))
     except ValueError:
         return False
-    return installed == _parse_release(TARGET_VLLM_VERSION)
+    return installed in _SUPPORTED_RELEASE_TUPLES
 
 
 __all__ = [
+    "BACKPORT_VLLM_VERSION",
     "SUPPORTED_VLLM_VERSIONS",
     "TARGET_VLLM_VERSION",
     "assert_vllm_version_supported",

@@ -131,6 +131,11 @@ class AFDFFNWorker(Worker):
 
         return {}
 
+    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheSpec]:
+        """FFN workers expose no KV cache layers (vllm-backport 0.14.4)."""
+
+        return {}
+
     def initialize_from_config(self, kv_cache_config: KVCacheConfig) -> None:
         """Skip KV cache allocation and start the FFN connector loop."""
 

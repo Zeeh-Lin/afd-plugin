@@ -328,6 +328,21 @@ class _AFDFFNNoopScheduler:
     def finish_requests(self, *args: Any, **kwargs: Any) -> list[Any]:
         return []
 
+    def make_stats(self) -> None:
+        return None
+
+    def get_request_counts(self) -> tuple[int, int]:
+        return (0, 0)
+
+    def get_kv_cache_usage(self) -> float:
+        return 0.0
+
+    def reset_encoder_cache(self) -> None:
+        return None
+
+    def reset_prefix_cache(self, *args: Any, **kwargs: Any) -> bool:
+        return True
+
 
 def _initialize_ffn_engine_core(
     self,
@@ -351,6 +366,15 @@ def _initialize_ffn_engine_core(
     self.vllm_config = vllm_config
     self.afd_config = afd_config
     self.log_stats = log_stats
+    self.collect_stats = log_stats
+    self._checkpoint_state = getattr(
+        getattr(core_module, "CheckpointState", None),
+        "RUNNING",
+        None,
+    )
+    self._checkpoint_error = None
+    self._kv_cache_reclaimable = False
+    self._weight_version = "default"
 
     with suppress(Exception):
         vllm_config.afd_config = afd_config
@@ -525,10 +549,21 @@ def _with_ffn_engine_init(native_init: Callable[..., None]) -> Callable[..., Non
         self,
         vllm_config: VllmConfig,
         executor_class: type[Executor],
-        log_stats: bool,
+        log_stats: bool | None = None,
         executor_fail_callback: Callable | None = None,
         include_finished_set: bool = False,
+        *,
+        collect_stats: bool | None = None,
     ):
+        if collect_stats is not None:
+            stats_enabled = bool(collect_stats)
+        elif log_stats is not None:
+            stats_enabled = bool(log_stats)
+        else:
+            raise TypeError(
+                "EngineCore.__init__() missing required argument: "
+                "'log_stats' or 'collect_stats'"
+            )
         # ### PATCH START: AFD FFN EngineCore daemon initialization
         if _is_afd_ffn_config(vllm_config):
             _initialize_ffn_engine_core(
@@ -536,7 +571,7 @@ def _with_ffn_engine_init(native_init: Callable[..., None]) -> Callable[..., Non
                 core_module,
                 vllm_config,
                 executor_class,
-                log_stats,
+                stats_enabled,
                 executor_fail_callback,
             )
             return
@@ -545,7 +580,7 @@ def _with_ffn_engine_init(native_init: Callable[..., None]) -> Callable[..., Non
             self,
             vllm_config,
             executor_class,
-            log_stats,
+            stats_enabled,
             executor_fail_callback,
             include_finished_set,
         )
@@ -580,6 +615,21 @@ def _with_ffn_busy_loop(
     return run_busy_loop
 
 
+def _with_ffn_initialize_kv_caches(
+    native_init_kv: Callable[..., KVCacheConfig],
+) -> Callable[..., KVCacheConfig]:
+    """Bypass KV initialization for FFN daemon engines while delegating others."""
+
+    @core_module.instrument(span_name="Prepare model")
+    def _initialize_kv_caches(self, vllm_config: VllmConfig) -> KVCacheConfig:
+        if _is_afd_ffn_config(vllm_config):
+            _prepare_late_loaded_ffn_engine_core(self, vllm_config)
+            return _AFDFFNKVCacheConfig()
+        return native_init_kv(self, vllm_config)
+
+    return _initialize_kv_caches
+
+
 if _is_target_vllm_compatible():
     # The installed closures already retain the original methods on reload.
     if core_module.EngineCore.__init__.__module__ != __name__:
@@ -592,7 +642,14 @@ if _is_target_vllm_compatible():
         core_module.EngineCoreProc.run_busy_loop = _with_ffn_busy_loop(
             core_module.EngineCoreProc.run_busy_loop
         )
-    core_module.EngineCore._initialize_kv_caches = _initialize_kv_caches_v034
+    if hasattr(core_module, "register_all_kvcache_specs"):
+        core_module.EngineCore._initialize_kv_caches = _initialize_kv_caches_v034
+    elif core_module.EngineCore._initialize_kv_caches.__module__ != __name__:
+        core_module.EngineCore._initialize_kv_caches = (
+            _with_ffn_initialize_kv_caches(
+                core_module.EngineCore._initialize_kv_caches
+            )
+        )
     core_module.EngineCore.shutdown = shutdown
     core_module.logger.debug("AFD EngineCore patch applied")
 else:

@@ -6,6 +6,7 @@ runners; no concrete model imports."""
 from __future__ import annotations
 
 import importlib
+import inspect
 import math
 from typing import Any
 
@@ -305,7 +306,14 @@ class AFDRemoteMoERunner(MoERunner):
         routed_input_transform: nn.Module | None = None,
         routed_output_transform: nn.Module | None = None,
         routed_scaling_factor: float = 1.0,
+        routed_scale_mode: Any = None,
     ) -> None:
+        extra_kwargs: dict[str, Any] = {}
+        if (
+            routed_scale_mode is not None
+            and "routed_scale_mode" in inspect.signature(MoERunner.__init__).parameters
+        ):
+            extra_kwargs["routed_scale_mode"] = routed_scale_mode
         super().__init__(
             layer_name=layer_name,
             moe_config=moe_config,
@@ -318,6 +326,7 @@ class AFDRemoteMoERunner(MoERunner):
             routed_input_transform=routed_input_transform,
             routed_output_transform=routed_output_transform,
             routed_scaling_factor=routed_scaling_factor,
+            **extra_kwargs,
         )
         # The native layer name carries the decoder layer index. Parse it
         # once: forward may be traced by torch.compile.
@@ -410,6 +419,7 @@ def build_expert(
     # EPLB, and unit TP/DP/PCP sizes, so no expert sharding. vLLM's runner
     # scales the combined routed output, as native; the P2P runner returns the
     # FFN output, which the FFN role has already scaled.
+    factory_params = inspect.signature(fused_moe.FusedMoEFactory).parameters
     factory_kwargs: dict[str, Any] = {
         "gate": gate,
         "quant_config": None,
@@ -419,7 +429,6 @@ def build_expert(
         "routed_output_transform": None,
         "n_shared_experts": None,
         "fuse_shared_experts": False,
-        "apply_routed_scale_to_output": True,
         "enable_eplb": False,
         "num_redundant_experts": 0,
         "is_sequence_parallel": False,
@@ -431,7 +440,18 @@ def build_expert(
         "routed_experts_cls": AFDRemoteRoutedExperts,
         "routed_experts_args": None,
     }
-    reserved = moe_kwargs.keys() & factory_kwargs.keys()
+    if (
+        "routed_scale_mode" in factory_params
+        and "apply_routed_scale_to_output" not in factory_params
+    ):
+        from vllm.model_executor.layers.fused_moe.config import RoutedScaleMode
+
+        factory_kwargs["routed_scale_mode"] = RoutedScaleMode.OUTPUT
+    else:
+        factory_kwargs["apply_routed_scale_to_output"] = True
+    reserved = moe_kwargs.keys() & (
+        factory_kwargs.keys() | {"apply_routed_scale_to_output", "routed_scale_mode"}
+    )
     if reserved:
         raise ValueError(
             "Attention remote MoE factory reserves these arguments: "
