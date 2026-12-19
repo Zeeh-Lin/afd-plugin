@@ -167,7 +167,7 @@ def test_ffn_worker_releases_native_resources_while_reporting_loop_failure(
 def test_native_weight_update_finishes_without_ffn_lora_state(monkeypatch):
     events = []
     worker = object.__new__(AFDFFNWorker)
-    worker.model_runner = object.__new__(GPUFFNModelRunner)
+    worker.model_runner = _runner_with_connector_and_model(_FakeModel())
     worker.vllm_config = SimpleNamespace()
     worker._weight_update_active = True
     worker._weight_update_is_draft = False
@@ -930,3 +930,43 @@ def test_ffn_restart_after_blocked_data_receive():
         assert waiting.wait(5)
         worker.stop_ffn_server_loop()
         assert not connector.is_initialized
+
+
+def test_backport_kernel_reload_invalidates_graphs(monkeypatch):
+    runner = _runner_with_connector_and_model(_FakeModel())
+    graph = _FakeGraph()
+    runner._cuda_graphs = {(1,): {"graph": graph}}
+    updates = []
+    monkeypatch.setattr(ffn_model_runner_module, "reload_inplace",
+                        lambda *args: updates.append(args), raising=False)
+    weights = iter([])
+    runner.reload_weights(weights, None, False)
+    assert updates == [(runner.vllm_config, runner.model, weights, None, False)]
+    assert graph.reset_count == 1
+    replacement = _FakeGraph()
+    runner._cuda_graphs = {(1,): {"graph": replacement}}
+    runner.on_target_weights_replaced()
+    assert replacement.reset_count == 1
+
+
+def test_ffn_rejects_standalone_dummy_forward():
+    runner = _runner_with_connector_and_model(_FakeModel())
+    with pytest.raises(NotImplementedError, match="Attention"):
+        runner._dummy_run(runner.decode_query_len, uniform_decode=True,
+                          randomize_inputs=False, num_active_loras=0)
+
+
+def test_ffn_dummy_loader_preserves_checkpoint_config(monkeypatch):
+    runner = _runner_with_connector_and_model(None)
+    runner.load_config = SimpleNamespace(load_format="auto")
+    runner.model_config = SimpleNamespace()
+    formats = []
+    def loader(config):
+        formats.append(config.load_format)
+        return SimpleNamespace(load_model=lambda **kwargs: _FakeModel())
+    monkeypatch.setattr(ffn_model_runner_module, "get_model_loader", loader)
+    monkeypatch.setattr(ffn_model_runner_module, "DeviceMemoryProfiler",
+                        lambda: nullcontext(SimpleNamespace(consumed_memory=0)))
+    runner.load_model(load_dummy_weights=True)
+    assert formats == ["dummy"]
+    assert runner.load_config.load_format == "auto"

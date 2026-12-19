@@ -11,6 +11,7 @@ hidden states between the Attention and FFN roles through the AFD connector.
 from collections.abc import Iterable
 from copy import copy
 from functools import partial
+from inspect import signature
 from typing import TypeAlias
 
 import torch
@@ -56,6 +57,13 @@ _DeepseekAdapterConfig: TypeAlias = (
 )
 
 ROUTED_STAGE = "mlp"
+
+
+def _routed_scale_options() -> dict[str, bool]:
+    # Backport 0.14.4 selects RoutedScaleMode.ROUTER by default.
+    if "routed_scale_mode" in signature(native.DeepseekV2MoE).parameters:
+        return {}
+    return {"apply_routed_scale_to_output": not native.rocm_aiter_ops.is_fused_moe_enabled()}
 
 
 def _is_moe_layer(config: _DeepseekAdapterConfig, layer_idx: int) -> bool:
@@ -370,10 +378,7 @@ class AFDDeepseekV2DecoderLayer(native.DeepseekV2DecoderLayer):
                     parallel_config=parallel_config,
                     quant_config=quant_config,
                     prefix=f"{prefix}.mlp",
-                    # aiter applies routed_scaling_factor internally
-                    apply_routed_scale_to_output=(
-                        not native.rocm_aiter_ops.is_fused_moe_enabled()
-                    ),
+                    **_routed_scale_options(),
                 )
                 if self.compute_gate_on_attention:
                     # Keep the gate weights loadable, but with the runner's
@@ -635,7 +640,7 @@ def _build_deepseek_v2_sparse_block(
         parallel_config=vllm_config.parallel_config,
         quant_config=vllm_config.quant_config,
         prefix=prefix,
-        apply_routed_scale_to_output=(not native.rocm_aiter_ops.is_fused_moe_enabled()),
+        **_routed_scale_options(),
     )
 
 

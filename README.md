@@ -77,3 +77,14 @@ consider citing it:
   howpublished={\url{https://github.com/vllm-project/afd-plugin}},
 }
 ```
+
+### vllm-backport 0.14.4 compatibility
+
+The P2P GPU FFN endpoint rejects generation and accepts scheduler pause and resume.
+Pause does not suspend the connector. Stop both pools before a coordinated restart.
+A transport timeout leaves the worker unavailable until cleanup completes.
+Use a quiescent runner for weight transfers or in-place checkpoint/kernel updates.
+Replacement invalidates FFN graphs. Dummy initialization uses a temporary loader
+configuration. Warmup and capture require matching Attention sends, so standalone
+dummy forwards raise NotImplementedError. DeepSeek V2 MoE uses the backport's
+default router scaling. This interface check does not validate V2 generation.

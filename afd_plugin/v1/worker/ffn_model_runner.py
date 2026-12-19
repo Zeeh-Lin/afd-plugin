@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from copy import copy
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, cast
 
@@ -19,6 +20,7 @@ from vllm.model_executor.model_loader import get_model_loader
 from vllm.utils.mem_utils import DeviceMemoryProfiler
 from vllm.v1.worker.workspace import reset_workspace_manager
 
+from afd_plugin.compat.vllm import BACKPORT_VLLM_VERSION, get_installed_vllm_version
 from afd_plugin.compat.profiler import (
     create_afd_gpu_profiler,
     step_afd_gpu_profiler,
@@ -50,6 +52,14 @@ if TYPE_CHECKING:
     from vllm.v1.kv_cache_interface import KVCacheConfig, KVCacheSpec
 
 logger = logging.getLogger(__name__)
+
+
+if (get_installed_vllm_version() or "").startswith(BACKPORT_VLLM_VERSION):
+    from vllm.model_executor.model_loader.reload.inplace import (
+        reload_weights as reload_inplace,
+    )
+else:
+    reload_inplace = None
 
 
 class GPUFFNModelRunner:
@@ -111,13 +121,21 @@ class GPUFFNModelRunner:
     def get_model(self) -> Any:
         return self.model
 
+    decode_query_len = 1
+
     def initialize_afd_connector(self) -> None:
         self.connector.init_afd_connector()
 
     def load_model(self, *, load_dummy_weights: bool = False, **kwargs: Any) -> None:
         """Load the vLLM model."""
 
-        model_loader = get_model_loader(self.load_config)
+        config = self.load_config
+        if load_dummy_weights:
+            if self.model is not None:
+                raise ValueError("Dummy loading requires a fresh FFN model")
+            config = copy(config)
+            config.load_format = "dummy"
+        model_loader = get_model_loader(config)
         with DeviceMemoryProfiler() as profiler:
             if self.model is None:
                 self.model = model_loader.load_model(
@@ -427,16 +445,28 @@ class GPUFFNModelRunner:
             updated_config = update_vllm_config(config, config_overrides)
             setattr(self, config_name, updated_config)
 
-    def reload_weights(self) -> None:
-        """Reload the weights and drop the captured CUDA graphs.
-
-        The graphs hold the old weight and workspace addresses; later steps
-        run eagerly.
-        """
+    def reload_weights(
+        self,
+        weights_iterator: Iterable[tuple[str, torch.Tensor]] | None = None,
+        weights_path: str | None = None,
+        is_checkpoint_format: bool = True,
+    ) -> None:
         if self.model is None:
             raise RuntimeError("Cannot reload weights before model is loaded")
+        if weights_iterator is None and weights_path is None and is_checkpoint_format:
+            self._reset_cuda_graphs()
+            self.load_model()
+            return
+        if reload_inplace is None:
+            raise NotImplementedError("Explicit FFN updates require vllm-backport 0.14.4")
+        try:
+            reload_inplace(self.vllm_config, self.model, weights_iterator,
+                           weights_path, is_checkpoint_format)
+        finally:
+            self.on_target_weights_replaced()
+
+    def on_target_weights_replaced(self) -> None:
         self._reset_cuda_graphs()
-        self.load_model()
 
     def _reset_cuda_graphs(self) -> None:
         if self._cuda_graphs:
@@ -449,7 +479,12 @@ class GPUFFNModelRunner:
             graph_info["graph"].reset()
         self._cuda_graphs.clear()
 
-    def _dummy_run(
+    def _dummy_run(self, num_tokens: int, *args: Any, **kwargs: Any) -> None:
+        raise NotImplementedError(
+            "FFN warmup requires Attention metadata and matching peer sends"
+        )
+
+    def _capture_ffn_step(
         self,
         cudagraph_runtime_mode: CUDAGraphMode,
         dp_metadata_list: dict[int, DPMetadata | AFDDPMetadata],
@@ -524,7 +559,7 @@ class GPUFFNModelRunner:
                     update_connector_state=False,
                 )
             else:
-                self._dummy_run(
+                self._capture_ffn_step(
                     cudagraph_runtime_mode=CUDAGraphMode.FULL,
                     dp_metadata_list=dp_metadata_list,
                     is_attn_graph_capturing=is_attn_graph_capturing,

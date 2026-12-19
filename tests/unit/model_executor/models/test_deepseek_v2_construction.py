@@ -1053,3 +1053,17 @@ def test_routed_experts_shell_matches_role_aware_ffn_moe_construction(
     assert any(name.startswith("layers.0.") for name in full_names)
     forbidden = ("embed_tokens", "norm", "lm_head", "shared_experts", "layers.0.")
     assert not any(token in name for name in shell_names for token in forbidden)
+
+
+def test_backport_moe_retains_default_router_scale(monkeypatch):
+    class BackportMoE(nn.Module):
+        def __init__(self, config, parallel_config, quant_config, prefix,
+                     routed_scale_mode="router"):
+            super().__init__()
+            self.mode = routed_scale_mode
+
+    monkeypatch.setattr(adapter.native, "DeepseekV2MoE", BackportMoE)
+    config = SimpleNamespace(model_config=SimpleNamespace(hf_text_config=SimpleNamespace()),
+                             parallel_config=None, quant_config=None)
+    block = adapter._build_deepseek_v2_sparse_block(config, 1, "layer")
+    assert block.mode == "router"
