@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import TYPE_CHECKING
 
 import torch
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from vllm.v1.worker.gpu.model_runner import GPUModelRunner
 
 logger = logging.getLogger(__name__)
-FFN_LOOP_JOIN_TIMEOUT_S = 5
+FFN_LOOP_JOIN_TIMEOUT_S = 30
 
 
 def _uses_routed_experts_connector(afd_config: AFDConfig) -> bool:
@@ -163,6 +164,8 @@ class AFDFFNWorker(Worker):
         )
 
     def start_ffn_server_loop(self) -> None:
+        if self._ffn_shutdown_event is not None and self._ffn_shutdown_event.is_set():
+            raise RuntimeError("AFD FFN shutdown is incomplete")
         if self._ffn_thread is not None and self._ffn_thread.is_alive():
             self.raise_ffn_loop_error_if_any()
             return
@@ -218,16 +221,29 @@ class AFDFFNWorker(Worker):
 
     def stop_ffn_server_loop(self) -> None:
         event = self._ffn_shutdown_event
-        if event is not None:
+        if event is None:
+            self.raise_ffn_loop_error_if_any()
+            return
+        if not event.is_set():
             event.set()
-        control_plane = self.model_runner.connector.control_plane
-        if control_plane is not None:
-            control_plane.close()
-        thread = self._ffn_thread
-        if thread is not None:
-            thread.join(timeout=FFN_LOOP_JOIN_TIMEOUT_S)
-            if thread.is_alive():
-                raise RuntimeError("AFD FFN worker loop did not stop before shutdown")
+
+            def interrupt_transport() -> None:
+                try:
+                    self.model_runner.connector.close()
+                except Exception as exc:
+                    self._ffn_loop_error = exc
+
+            self._ffn_interrupt = threading.Thread(target=interrupt_transport, daemon=True)
+            self._ffn_interrupt.start()
+
+        deadline = time.monotonic() + FFN_LOOP_JOIN_TIMEOUT_S
+        for thread in (self._ffn_thread, self._ffn_interrupt):
+            if thread is not None:
+                thread.join(timeout=max(0, deadline - time.monotonic()))
+                if thread.is_alive():
+                    raise RuntimeError("AFD FFN worker loop did not stop before shutdown")
+        self.model_runner._reset_cuda_graphs()
+        self.model_runner._graph_memory_pool = None
         self._ffn_thread = None
         self._ffn_shutdown_event = None
         self.raise_ffn_loop_error_if_any()

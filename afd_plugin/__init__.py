@@ -185,7 +185,6 @@ def register_afd() -> None:
     _logger.debug("AFD plugin: register_afd() called")
     if importlib.util.find_spec("vllm") is None:
         _logger.debug("AFD plugin: vLLM not found, skipping runtime registration")
-        _registered = True
         return
 
     # CANN can resolve native operators during platform initialization. Make
@@ -217,6 +216,7 @@ def register_afd() -> None:
             "AFD plugin: compatibility patches could not be applied",
             exc_info=True,
         )
+        raise
 
     from afd_plugin.model_executor.routing_simulator import (
         register_afd_balanced_routing_strategy,
@@ -233,6 +233,7 @@ def register_afd() -> None:
             "AFD plugin: DBO yield custom op could not be registered",
             exc_info=True,
         )
+        raise
 
     # EngineCore constructs Ascend schedulers before handshake revalidation or
     # AFD worker startup. Install the namespace factory at plugin registration

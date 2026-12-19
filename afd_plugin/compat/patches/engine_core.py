@@ -302,7 +302,16 @@ class _AFDFFNNoopScheduler:
     ec_connector = None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        pass
+        self.pause_state = core_module.PauseState.UNPAUSED
+
+    def set_pause_state(self, state: Any) -> None:
+        self.pause_state = state
+
+    def has_request(self, request_id: str) -> bool:
+        return False
+
+    def add_request(self, request: Any) -> None:
+        raise ValueError("FFN cannot schedule generation; use the Attention endpoint")
 
     def get_kv_connector(self) -> None:
         return None
@@ -455,8 +464,15 @@ def _drain_frontend_requests(engine_core: Any) -> None:
     while True:
         try:
             req = engine_core.input_queue.get_nowait()
-        except Exception:
+        except queue.Empty:
             return
+        if req[0] == core_module.EngineCoreRequestType.ADD:
+            request, _wave = req[1]
+            core_module.logger.error("Generation sent to FFN: %s", request.request_id)
+            engine_core._send_error_outputs_to_client(
+                [request.request_id], request.client_index
+            )
+            continue
         engine_core._handle_client_request(*req)
 
 
@@ -630,27 +646,41 @@ def _with_ffn_initialize_kv_caches(
     return _initialize_kv_caches
 
 
-if _is_target_vllm_compatible():
-    # The installed closures already retain the original methods on reload.
-    if core_module.EngineCore.__init__.__module__ != __name__:
-        core_module.EngineCore.__init__ = _with_ffn_engine_init(
-            core_module.EngineCore.__init__
-        )
-        core_module.DPEngineCoreProc.run_busy_loop = _with_ffn_busy_loop(
-            core_module.DPEngineCoreProc.run_busy_loop
-        )
-        core_module.EngineCoreProc.run_busy_loop = _with_ffn_busy_loop(
-            core_module.EngineCoreProc.run_busy_loop
-        )
+def _install_engine_patch() -> None:
+    # Resolve inherited methods before changing their base classes.
+    engine = core_module.EngineCore
+    dp = core_module.DPEngineCoreProc
+    proc = core_module.EngineCoreProc
+    edits = []
+    if engine.__init__.__module__ != __name__:
+        edits.extend([
+            (engine, "__init__", _with_ffn_engine_init(engine.__init__)),
+            (dp, "run_busy_loop", _with_ffn_busy_loop(dp.run_busy_loop)),
+            (proc, "run_busy_loop", _with_ffn_busy_loop(proc.run_busy_loop)),
+        ])
     if hasattr(core_module, "register_all_kvcache_specs"):
-        core_module.EngineCore._initialize_kv_caches = _initialize_kv_caches_v034
-    elif core_module.EngineCore._initialize_kv_caches.__module__ != __name__:
-        core_module.EngineCore._initialize_kv_caches = (
-            _with_ffn_initialize_kv_caches(
-                core_module.EngineCore._initialize_kv_caches
-            )
-        )
-    core_module.EngineCore.shutdown = shutdown
+        edits.append((engine, "_initialize_kv_caches", _initialize_kv_caches_v034))
+    elif engine._initialize_kv_caches.__module__ != __name__:
+        edits.append((engine, "_initialize_kv_caches",
+                      _with_ffn_initialize_kv_caches(engine._initialize_kv_caches)))
+    edits.append((engine, "shutdown", shutdown))
+    applied = []
+    try:
+        for owner, key, replacement in edits:
+            previous = vars(owner).get(key)
+            setattr(owner, key, replacement)
+            applied.append((owner, key, previous))
+    except Exception:
+        for owner, key, previous in reversed(applied):
+            if previous is None:
+                delattr(owner, key)
+            else:
+                setattr(owner, key, previous)
+        raise
+
+
+if _is_target_vllm_compatible():
+    _install_engine_patch()
     core_module.logger.debug("AFD EngineCore patch applied")
 else:
     core_module.logger.warning(

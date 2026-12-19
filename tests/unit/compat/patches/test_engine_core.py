@@ -52,6 +52,7 @@ def _install_fake_vllm_core(
     plugins_module.load_general_plugins = load_general_plugins
 
     class EngineCoreRequestType:
+        ADD = "add"
         UTILITY = "utility"
 
     class UtilityResult:
@@ -219,6 +220,7 @@ def _install_fake_vllm_core(
     core_module.EngineCore = EngineCore
     core_module.EngineCoreProc = EngineCoreProc
     core_module.DPEngineCoreProc = DPEngineCoreProc
+    core_module.PauseState = SimpleNamespace(UNPAUSED=0, PAUSED_ALL=1)
     core_module.EngineCoreRequestType = EngineCoreRequestType
     core_module.EngineShutdownState = _EngineShutdownState
     core_module.VLLM_VERSION = vllm_module.__version__
@@ -689,3 +691,37 @@ def test_engine_core_ffn_start_rpc_failure_emits_no_readiness_log(monkeypatch, c
         engine.run_busy_loop()
 
     assert "AFD FFN EngineCore started; workers run connector loop." not in caplog.text
+
+
+def test_ffn_pause_resume_and_misdirected_generation(monkeypatch):
+    core = _install_fake_vllm_core(monkeypatch)
+    patch = _load_patch_module()
+    scheduler = patch._AFDFFNNoopScheduler()
+    assert scheduler.pause_state == 0
+    scheduler.set_pause_state(1)
+    assert scheduler.pause_state == 1
+    scheduler.set_pause_state(0)
+    assert scheduler.pause_state == 0
+    messages = []
+    engine = SimpleNamespace(
+        input_queue=queue.Queue(),
+        _send_error_outputs_to_client=lambda ids, client: messages.append((ids, client)),
+        _handle_client_request=lambda kind, request: messages.append((kind, request)),
+    )
+    request = SimpleNamespace(request_id="bad", client_index=5)
+    engine.input_queue.put(("add", (request, 0)))
+    engine.input_queue.put(("utility", "health"))
+    patch._drain_frontend_requests(engine)
+    assert messages == [(["bad"], 5), ("utility", "health")]
+
+
+def test_ffn_patch_retry_after_missing_busy_loop(monkeypatch):
+    core = _install_fake_vllm_core(monkeypatch)
+    native = core.EngineCore.__init__
+    with monkeypatch.context() as broken:
+        broken.delattr(core.EngineCoreProc, "run_busy_loop")
+        with pytest.raises(AttributeError):
+            _load_patch_module()
+    assert core.EngineCore.__init__ is native
+    _load_patch_module()
+    assert core.EngineCore.__init__ is not native

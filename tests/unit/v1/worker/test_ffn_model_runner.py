@@ -52,8 +52,9 @@ def loop_worker():
         worker.device = SimpleNamespace(type="cpu")
         runner = object.__new__(GPUFFNModelRunner)
         runner.connector = SimpleNamespace(
-            control_plane=control_plane, is_initialized=True
+            control_plane=control_plane, is_initialized=True, close=lambda: control_plane.close()
         )
+        runner._cuda_graphs = {}
         runner.use_cuda_graph = False
         runner.model = "owned weights"
         runner.device = SimpleNamespace(type="cpu")
@@ -893,3 +894,39 @@ def test_ffn_worker_loop_logs_unexpected_thread_errors(caplog):
     with pytest.raises(RuntimeError, match="AFD FFN worker loop failed") as exc:
         worker.raise_ffn_loop_error_if_any()
     assert exc.value.__cause__ is expected_error
+
+
+def test_ffn_restart_after_blocked_data_receive():
+    worker = object.__new__(AFDFFNWorker)
+    worker._ffn_thread = worker._ffn_shutdown_event = worker._ffn_loop_error = None
+    worker.device = SimpleNamespace(type="cpu")
+    waiting, cancelled = threading.Event(), threading.Event()
+
+    class Connector:
+        control_plane = SimpleNamespace(close=lambda: None)
+        is_initialized = False
+
+        def initialize(self):
+            cancelled.clear()
+            self.is_initialized = True
+
+        def close(self):
+            cancelled.set()
+            self.is_initialized = False
+
+    def receive(*, cancel_requested):
+        waiting.set()
+        assert cancelled.wait(10)
+        return False
+
+    connector = Connector()
+    worker.model_runner = SimpleNamespace(
+        connector=connector, initialize_afd_connector=connector.initialize,
+        execute_connector_driven_step=receive, _reset_cuda_graphs=lambda: None,
+    )
+    for _ in range(2):
+        waiting.clear()
+        worker.start_ffn_server_loop()
+        assert waiting.wait(5)
+        worker.stop_ffn_server_loop()
+        assert not connector.is_initialized

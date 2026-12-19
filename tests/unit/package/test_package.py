@@ -206,3 +206,13 @@ def test_entry_point_is_registered():
     ]
     assert matches
     assert matches[0].value == "afd_plugin:register_afd"
+
+
+def test_registration_retries_after_required_patch_failure(registration, monkeypatch):
+    with monkeypatch.context() as broken:
+        broken.setitem(sys.modules, "afd_plugin.compat.patches.engine_core", None)
+        with pytest.raises(ImportError):
+            registration.plugin.register_afd()
+    assert not registration.sent
+    registration.plugin.register_afd()
+    assert registration.sent

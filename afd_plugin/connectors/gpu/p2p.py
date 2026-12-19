@@ -216,6 +216,7 @@ class P2pNcclAFDConnector(AFDConnectorBase):
         ] = {}
         self.a2e_group: StatelessProcessGroup | None = None
         self.e2a_group: StatelessProcessGroup | None = None
+        self.afd_pg: ProcessGroup | None = None
         self.p2p_pg: ProcessGroup | None = None
         self.a2e_pynccl: PyNcclCommunicator | None = None
         self.e2a_pynccl: PyNcclCommunicator | None = None
@@ -240,6 +241,10 @@ class P2pNcclAFDConnector(AFDConnectorBase):
             if communicator is not None:
                 communicator.destroy()
         self.a2e_pynccl = self.e2a_pynccl = None
+        self.a2e_group = self.e2a_group = None
+        if self.afd_pg is not None:
+            _abort_process_group(self.afd_pg)
+            self.afd_pg = None
         self._initialized = False
 
     def init_afd_connector(self) -> None:
@@ -275,6 +280,8 @@ class P2pNcclAFDConnector(AFDConnectorBase):
             timeout=timedelta(seconds=self.afd_config.afd_process_group_timeout_s),
         )
 
+        self.afd_pg = afd_pg
+        self.control_plane = P2pNcclAFDControlPlane(self)
         with DefaultProcessGroupSwitcher(_get_default_group(), afd_pg):
             # The subgroup only has to hand rank 0's ncclUniqueId to its
             # members, so it reuses the store the AFD world already
