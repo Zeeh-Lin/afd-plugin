@@ -26,6 +26,7 @@ import vllm.v1.engine.core as core_module
 
 from afd_plugin.compat.vllm import TARGET_VLLM_VERSION
 from afd_plugin.compat.vllm import (
+    is_sm80_backport,
     is_target_vllm_compatible as _is_target_vllm_compatible,
 )
 from afd_plugin.config import AFDConfig, parse_optional_afd_config
@@ -580,7 +581,7 @@ def _with_ffn_busy_loop(
     return run_busy_loop
 
 
-if _is_target_vllm_compatible():
+if _is_target_vllm_compatible() or is_sm80_backport():
     # The installed closures already retain the original methods on reload.
     if core_module.EngineCore.__init__.__module__ != __name__:
         core_module.EngineCore.__init__ = _with_ffn_engine_init(
@@ -592,7 +593,8 @@ if _is_target_vllm_compatible():
         core_module.EngineCoreProc.run_busy_loop = _with_ffn_busy_loop(
             core_module.EngineCoreProc.run_busy_loop
         )
-    core_module.EngineCore._initialize_kv_caches = _initialize_kv_caches_v034
+    if not is_sm80_backport():
+        core_module.EngineCore._initialize_kv_caches = _initialize_kv_caches_v034
     core_module.EngineCore.shutdown = shutdown
     core_module.logger.debug("AFD EngineCore patch applied")
 else:

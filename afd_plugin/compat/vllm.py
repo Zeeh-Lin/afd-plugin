@@ -51,6 +51,15 @@ def assert_vllm_version_supported(*, strict: bool = True) -> None:
     warnings.warn(message, RuntimeWarning, stacklevel=2)
 
 
+def is_sm80_backport() -> bool:
+    """Identify the pinned Backport without relaxing shared patch gates."""
+    try:
+        from vllm._version import __commit_id__, __version__
+    except ImportError:
+        return False
+    return __version__ == "0.14.4" and __commit_id__ == "gd23f1e12b"
+
+
 def is_target_vllm_compatible(*, allow_missing: bool = True) -> bool:
     """Return whether compatibility patches may install.
 
@@ -75,6 +84,7 @@ __all__ = [
     "TARGET_VLLM_VERSION",
     "assert_vllm_version_supported",
     "get_installed_vllm_version",
+    "is_sm80_backport",
     "is_target_vllm_compatible",
     "is_vllm_version_supported",
 ]

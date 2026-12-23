@@ -689,3 +689,22 @@ def test_engine_core_ffn_start_rpc_failure_emits_no_readiness_log(monkeypatch, c
         engine.run_busy_loop()
 
     assert "AFD FFN EngineCore started; workers run connector loop." not in caplog.text
+
+
+@pytest.mark.parametrize("commit", ["gd23f1e12b", "gother", None])
+def test_backport_engine_preserves_native_kv(monkeypatch, commit):
+    core = _install_fake_vllm_core(monkeypatch)
+    monkeypatch.setattr(sys.modules["vllm"], "__version__", "0.14.4")
+    monkeypatch.setitem(
+        sys.modules,
+        "vllm._version",
+        SimpleNamespace(__version__="0.14.4", __commit_id__=commit),
+    )
+    native_init = core.EngineCore.__init__
+    native_kv = core.EngineCore._initialize_kv_caches
+    _load_patch_module()
+    assert (core.EngineCore.__init__ is not native_init) == (commit == "gd23f1e12b")
+    assert core.EngineCore._initialize_kv_caches is native_kv
+    installed = core.EngineCore.__init__
+    _load_patch_module()
+    assert core.EngineCore.__init__ is installed
