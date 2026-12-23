@@ -119,15 +119,17 @@ def _make_model(monkeypatch, *, role: str, vllm_config=None):
     return adapter.AFDDeepseekV4Model(vllm_config=vllm_config)
 
 
-def _make_layer(monkeypatch, *, role: str, layer_idx: int):
+def _make_layer(monkeypatch, *, role: str, layer_idx: int, use_ubatching=False):
     afd_config = SimpleNamespace(role=role)
     monkeypatch.setattr(
         adapter,
         "parse_afd_config",
         lambda *_args, **_kwargs: afd_config,
     )
+    config = _vllm_config()
+    config.parallel_config.use_ubatching = use_ubatching
     return adapter.AFDDeepseekV4DecoderLayer(
-        _vllm_config(),
+        config,
         prefix=f"model.layers.{layer_idx}",
     )
 
@@ -158,7 +160,7 @@ def test_v4_attention_layer_skips_padding_only_dbo_stage(
     monkeypatch,
     construction_env,
 ):
-    layer = _make_layer(monkeypatch, role="attention", layer_idx=0)
+    layer = _make_layer(monkeypatch, role="attention", layer_idx=0, use_ubatching=True)
     hidden_states = torch.ones((4, 8))
 
     # vLLM's decoder layer calls its attention as attn(positions, x, None).
@@ -176,7 +178,7 @@ def test_v4_model_rejects_native_and_flashinfer_mega_backends(
     monkeypatch.setattr(
         adapter.native,
         "current_platform",
-        SimpleNamespace(device_type="cuda"),
+        SimpleNamespace(device_type="cuda", is_device_capability_family=lambda n: n == 80),
     )
     vllm_config = _vllm_config()
     vllm_config.kernel_config.moe_backend = backend
@@ -289,6 +291,8 @@ def test_v4_attention_model_mtp_buffer_matches_draft_method(
         use_eagle=lambda: True,
         uses_draft_model=lambda: False,
         use_dspark=lambda: method == "dspark",
+        uses_target_hidden_states=True,
+        uses_aux_hidden_states=method == "dspark",
     )
     model = _make_model(monkeypatch, role="attention", vllm_config=vllm_config)
 
