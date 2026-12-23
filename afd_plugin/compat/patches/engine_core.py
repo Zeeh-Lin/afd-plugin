@@ -308,6 +308,9 @@ class _AFDFFNNoopScheduler:
     def get_kv_connector(self) -> None:
         return None
 
+    def make_stats(self) -> None:
+        return None
+
     def get_kv_event_publisher_config(self) -> None:
         return None
 

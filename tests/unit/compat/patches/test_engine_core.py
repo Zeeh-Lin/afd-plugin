@@ -407,6 +407,7 @@ def test_ffn_noop_scheduler_exposes_native_ready_protocol(monkeypatch):
     assert noop.get_kv_connector() is None
     assert noop.get_ec_connector() is None
     assert noop.get_kv_event_publisher_config() is None
+    assert noop.make_stats() is None
     assert noop.has_requests() is False
     assert noop.has_unfinished_requests() is False
 
