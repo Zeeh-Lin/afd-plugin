@@ -354,7 +354,10 @@ def _initialize_ffn_engine_core(
     afd_config = _get_afd_config(vllm_config)
     self.vllm_config = vllm_config
     self.afd_config = afd_config
-    self.log_stats = log_stats
+    if is_sm80_backport():
+        self.collect_stats = log_stats
+    else:
+        self.log_stats = log_stats
 
     with suppress(Exception):
         vllm_config.afd_config = afd_config
@@ -553,6 +556,22 @@ def _with_ffn_engine_init(native_init: Callable[..., None]) -> Callable[..., Non
             executor_fail_callback,
             include_finished_set,
         )
+
+    if is_sm80_backport():
+        def backport_init(
+            self,
+            vllm_config: VllmConfig,
+            executor_class: type[Executor],
+            collect_stats: bool,
+            executor_fail_callback: Callable | None = None,
+            include_finished_set: bool = False,
+        ):
+            __init__(
+                self, vllm_config, executor_class, collect_stats,
+                executor_fail_callback, include_finished_set,
+            )
+
+        return backport_init
 
     return __init__
 

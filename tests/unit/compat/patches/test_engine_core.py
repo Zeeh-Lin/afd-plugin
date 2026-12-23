@@ -709,3 +709,8 @@ def test_backport_engine_preserves_native_kv(monkeypatch, commit):
     installed = core.EngineCore.__init__
     _load_patch_module()
     assert core.EngineCore.__init__ is installed
+    if commit == "gd23f1e12b":
+        positional = core.EngineCore(_config("ffn"), KVCacheExecutor, False)
+        keyword = core.EngineCore(_config("ffn"), KVCacheExecutor, collect_stats=True)
+        assert positional.collect_stats is False
+        assert keyword.collect_stats is True
