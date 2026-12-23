@@ -439,9 +439,13 @@ def build_expert(
     }
     # Backport defaults to the same router scaling as the native V4 FFN.
     # The P2P runner returns the FFN result unchanged.
-    if not is_sm80_backport():
+    if is_sm80_backport():
+        reserved = moe_kwargs.keys() & factory_kwargs.keys()
+        scale_args = {"apply_routed_scale_to_output", "routed_scale_mode"}
+        reserved.update(moe_kwargs.keys() & scale_args)
+    else:
         factory_kwargs["apply_routed_scale_to_output"] = True
-    reserved = moe_kwargs.keys() & factory_kwargs.keys()
+        reserved = moe_kwargs.keys() & factory_kwargs.keys()
     if reserved:
         raise ValueError(
             "Attention remote MoE factory reserves these arguments: "

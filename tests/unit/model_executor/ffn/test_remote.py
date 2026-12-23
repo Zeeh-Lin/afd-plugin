@@ -67,6 +67,10 @@ RESERVED_FACTORY_ARGUMENTS = (
 )
 
 
+if remote.is_sm80_backport():
+    RESERVED_FACTORY_ARGUMENTS += ("routed_scale_mode",)
+
+
 def _build_runner(monkeypatch, config, *, device_type="cuda", gate=None, **kwargs):
     if device_type == "cuda":
         use_cpu_moe_factory(monkeypatch)
