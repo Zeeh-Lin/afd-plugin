@@ -36,6 +36,7 @@ from vllm.model_executor.layers.quantization.base_config import QuantizationConf
 from vllm.model_executor.models.utils import extract_layer_index
 from vllm.platforms import current_platform
 
+from afd_plugin.compat.vllm import is_sm80_backport
 from afd_plugin.config import parse_afd_config
 from afd_plugin.connectors import (
     AFDConnectorFactory,
@@ -305,6 +306,7 @@ class AFDRemoteMoERunner(MoERunner):
         routed_input_transform: nn.Module | None = None,
         routed_output_transform: nn.Module | None = None,
         routed_scaling_factor: float = 1.0,
+        routed_scale_mode: Any = None,
     ) -> None:
         super().__init__(
             layer_name=layer_name,
@@ -318,6 +320,11 @@ class AFDRemoteMoERunner(MoERunner):
             routed_input_transform=routed_input_transform,
             routed_output_transform=routed_output_transform,
             routed_scaling_factor=routed_scaling_factor,
+            **(
+                {"routed_scale_mode": routed_scale_mode}
+                if routed_scale_mode is not None
+                else {}
+            ),
         )
         # The native layer name carries the decoder layer index. Parse it
         # once: forward may be traced by torch.compile.
@@ -419,7 +426,6 @@ def build_expert(
         "routed_output_transform": None,
         "n_shared_experts": None,
         "fuse_shared_experts": False,
-        "apply_routed_scale_to_output": True,
         "enable_eplb": False,
         "num_redundant_experts": 0,
         "is_sequence_parallel": False,
@@ -431,6 +437,10 @@ def build_expert(
         "routed_experts_cls": AFDRemoteRoutedExperts,
         "routed_experts_args": None,
     }
+    # Backport defaults to the same router scaling as the native V4 FFN.
+    # The P2P runner returns the FFN result unchanged.
+    if not is_sm80_backport():
+        factory_kwargs["apply_routed_scale_to_output"] = True
     reserved = moe_kwargs.keys() & factory_kwargs.keys()
     if reserved:
         raise ValueError(

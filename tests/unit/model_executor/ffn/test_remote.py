@@ -626,3 +626,15 @@ def test_runner_sends_input_ids(monkeypatch):
 
     assert set(events[0][3]) == {"input_ids"}
     assert events[0][3]["input_ids"] is input_ids
+
+
+@pytest.mark.skipif(not remote.is_sm80_backport(), reason="Backport factory API")
+def test_backport_remote_scale_mode(monkeypatch):
+    from vllm.model_executor.layers.fused_moe.config import RoutedScaleMode
+
+    runner = _build_runner(
+        monkeypatch,
+        attention_moe_vllm_config(),
+        routed_scaling_factor=ROUTED_SCALING_FACTOR,
+    )
+    assert runner.routed_scale_mode is RoutedScaleMode.ROUTER
