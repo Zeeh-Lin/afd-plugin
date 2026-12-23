@@ -20,6 +20,7 @@ from vllm.models.deepseek_v4.common.spec_decode import needs_mtp_hidden_buffer
 from vllm.models.deepseek_v4.nvidia import model as native
 
 from afd_plugin.compat.patches.gpu_deepseek_v4_dbo import afd_v4_attention_cls
+from afd_plugin.compat.vllm import is_sm80_backport
 from afd_plugin.config import parse_afd_config
 from afd_plugin.model_executor.ffn.remote import build_expert
 from afd_plugin.model_executor.models._weight_utils import (
@@ -120,7 +121,9 @@ class AFDDeepseekV4DecoderLayer(native.DeepseekV4DecoderLayer):
 
         # ### PATCH START: guarded Attention; its MoE block gets remote experts.
         if afd_config.role == "attention":
-            attn_cls = afd_v4_attention_cls(native._select_dsv4_attn_cls(vllm_config))
+            attn_cls = native._select_dsv4_attn_cls(vllm_config)
+            if not is_sm80_backport() or vllm_config.parallel_config.use_ubatching:
+                attn_cls = afd_v4_attention_cls(attn_cls)
             self.attn = attn_cls(
                 vllm_config,
                 prefix=f"{prefix}.attn",
@@ -309,6 +312,8 @@ class AFDDeepseekV4Model(AFDModelHooks, native.DeepseekV4Model):
         self.use_native_mega_moe = (
             vllm_config.kernel_config.moe_backend in native.NATIVE_MEGA_MOE_BACKENDS
         )
+        if is_sm80_backport():
+            self.use_mega_gate = native._use_mega_gate(vllm_config)
         # ### PATCH START: MegaMoE has unproven role-local finalization semantics.
         if vllm_config.kernel_config.moe_backend in native.MEGA_MOE_BACKENDS:
             raise RuntimeError("AFD DeepSeek-V4 does not support MegaMoE")

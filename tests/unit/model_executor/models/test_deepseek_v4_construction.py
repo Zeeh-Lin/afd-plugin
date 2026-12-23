@@ -55,6 +55,7 @@ def _vllm_config(*, layer_count: int = 2):
         model_config=SimpleNamespace(hf_config=config, dtype=torch.float16),
         parallel_config=SimpleNamespace(
             enable_eplb=False,
+            use_ubatching=False,
             pipeline_parallel_size=1,
             use_sequence_parallel_moe=False,
         ),
@@ -320,3 +321,19 @@ def test_v4_ffn_layer_passes_hash_layer_contract_to_moe(
     ]
     # The count comes from the layer schedule, the same source the native
     # 0.34 decoder layer uses (nvidia/model.py:614).
+
+
+def test_backport_native_attention_without_ubatching(monkeypatch, construction_env):
+    class NativeAttention(_FakeStage):
+        pass
+
+    monkeypatch.setattr(adapter, "is_sm80_backport", lambda: True)
+    monkeypatch.setattr(adapter.native, "_select_dsv4_attn_cls", lambda _: NativeAttention)
+    monkeypatch.setattr(adapter.native, "_use_mega_gate", lambda _: False, raising=False)
+    config = _vllm_config()
+    model = _make_model(monkeypatch, role="attention", vllm_config=config)
+    assert type(model.layers[0].attn) is NativeAttention
+    assert model.use_mega_gate is False
+    config.parallel_config.use_ubatching = True
+    with pytest.raises(ValueError, match="padding-stage guard"):
+        _make_model(monkeypatch, role="attention", vllm_config=config)
