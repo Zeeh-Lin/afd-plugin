@@ -893,3 +893,9 @@ def test_ffn_worker_loop_logs_unexpected_thread_errors(caplog):
     with pytest.raises(RuntimeError, match="AFD FFN worker loop failed") as exc:
         worker.raise_ffn_loop_error_if_any()
     assert exc.value.__cause__ is expected_error
+
+
+def test_ffn_runner_has_no_pipeline_buffers_or_eplb_loop(loop_worker):
+    runner = loop_worker(None).model_runner
+    assert runner.intermediate_tensors is None
+    assert runner.eplb_state is None

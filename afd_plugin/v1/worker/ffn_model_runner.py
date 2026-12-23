@@ -63,6 +63,9 @@ class GPUFFNModelRunner:
     """
 
     afd_expected_role = "ffn"
+    # Worker.load_model and shutdown inspect these even with PP=1 and EPLB off.
+    intermediate_tensors = None
+    eplb_state = None
 
     def __init__(
         self,
