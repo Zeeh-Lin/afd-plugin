@@ -603,6 +603,25 @@ def _with_ffn_busy_loop(
     return run_busy_loop
 
 
+def _with_ffn_initialize_kv_caches(
+    native_init_kv: Callable[..., KVCacheConfig],
+) -> Callable[..., KVCacheConfig]:
+    # Backport d23f1e12bd, EngineCore._initialize_kv_caches. Plugins can load
+    # inside native __init__, too late for the FFN constructor override.
+    # Skip attention layout discovery for FFN. Delegate the full, instrumented
+    # backport planner for other roles to preserve its version-specific API.
+    @wraps(native_init_kv, assigned=("__doc__",))
+    def _initialize_kv_caches(self, vllm_config: VllmConfig) -> KVCacheConfig:
+        # ### PATCH START: late-loaded FFN has no attention backend
+        if _is_afd_ffn_config(vllm_config):
+            _prepare_late_loaded_ffn_engine_core(self, vllm_config)
+            return _AFDFFNKVCacheConfig()
+        # ### PATCH END: late-loaded FFN has no attention backend
+        return native_init_kv(self, vllm_config)
+
+    return _initialize_kv_caches
+
+
 if _is_target_vllm_compatible() or is_sm80_backport():
     # The installed closures already retain the original methods on reload.
     if core_module.EngineCore.__init__.__module__ != __name__:
@@ -617,6 +636,10 @@ if _is_target_vllm_compatible() or is_sm80_backport():
         )
     if not is_sm80_backport():
         core_module.EngineCore._initialize_kv_caches = _initialize_kv_caches_v034
+    elif core_module.EngineCore._initialize_kv_caches.__module__ != __name__:
+        core_module.EngineCore._initialize_kv_caches = _with_ffn_initialize_kv_caches(
+            core_module.EngineCore._initialize_kv_caches
+        )
     core_module.EngineCore.shutdown = shutdown
     core_module.logger.debug("AFD EngineCore patch applied")
 else:

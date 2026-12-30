@@ -96,8 +96,7 @@ def _install_fake_vllm_core(
             self.original_shutdown_called = True
 
         def _initialize_kv_caches(self, vllm_config):
-            del vllm_config
-            self.original_initialize_kv_caches_called = True
+            return vllm_config.cache_config
 
         def step(self):
             return None
@@ -693,7 +692,7 @@ def test_engine_core_ffn_start_rpc_failure_emits_no_readiness_log(monkeypatch, c
 
 
 @pytest.mark.parametrize("commit", ["gd23f1e12b", "gother", None])
-def test_backport_engine_preserves_native_kv(monkeypatch, commit):
+def test_backport_engine_selects_kv_by_role(monkeypatch, commit):
     core = _install_fake_vllm_core(monkeypatch)
     monkeypatch.setattr(sys.modules["vllm"], "__version__", "0.14.4")
     monkeypatch.setitem(
@@ -705,12 +704,26 @@ def test_backport_engine_preserves_native_kv(monkeypatch, commit):
     native_kv = core.EngineCore._initialize_kv_caches
     _load_patch_module()
     assert (core.EngineCore.__init__ is not native_init) == (commit == "gd23f1e12b")
-    assert core.EngineCore._initialize_kv_caches is native_kv
+    installed_kv = core.EngineCore._initialize_kv_caches
+    if commit != "gd23f1e12b":
+        assert installed_kv is native_kv
     installed = core.EngineCore.__init__
     _load_patch_module()
     assert core.EngineCore.__init__ is installed
+    assert core.EngineCore._initialize_kv_caches is installed_kv
     if commit == "gd23f1e12b":
         positional = core.EngineCore(_config("ffn"), KVCacheExecutor, False)
         keyword = core.EngineCore(_config("ffn"), KVCacheExecutor, collect_stats=True)
         assert positional.collect_stats is False
         assert keyword.collect_stats is True
+
+        # When plugins load inside native __init__, KV setup is the first
+        # dispatch that can keep FFN out of attention backend selection.
+        for role in ("attention", None):
+            config = _config(role)
+            assert installed_kv(SimpleNamespace(), config) is config.cache_config
+        config = _config("ffn")
+        result = installed_kv(SimpleNamespace(), config)
+        assert result.kv_cache_groups == []
+        assert config.cache_config.num_gpu_blocks == 0
+        assert config.scheduler_config.get_scheduler_cls()().get_kv_connector() is None
