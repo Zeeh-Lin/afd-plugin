@@ -160,6 +160,10 @@ class GPUFFNModelRunner:
     def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
         return {}
 
+    def get_kv_cache_layer_configs(self) -> dict[str, Any]:
+        """Backport queries layer configs before checking for attention layers."""
+        return {}
+
     def initialize_kv_cache(self, kv_cache_config: KVCacheConfig) -> None:
         return None
 

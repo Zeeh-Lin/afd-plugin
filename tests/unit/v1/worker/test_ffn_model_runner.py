@@ -895,6 +895,10 @@ def test_ffn_worker_loop_logs_unexpected_thread_errors(caplog):
     assert exc.value.__cause__ is expected_error
 
 
+def test_ffn_has_no_kv_cache_layers(loop_worker):
+    assert loop_worker(None).model_runner.get_kv_cache_layer_configs() == {}
+
+
 def test_ffn_runner_has_no_pipeline_buffers_or_eplb_loop(loop_worker):
     runner = loop_worker(None).model_runner
     assert runner.intermediate_tensors is None
